@@ -4,6 +4,6 @@ go 1.26.12
 
 require (
 	github.com/peterbourgon/ff/v4 v4.0.0-beta.1
-	github.com/prometheus/common v0.74.0
+	github.com/prometheus/common v0.75.0
 	go.yaml.in/yaml/v3 v3.0.6
 )
