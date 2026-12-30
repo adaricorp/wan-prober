@@ -14,6 +14,8 @@ A configuration file must be provided which configures which interfaces to probe
 An [example config](https://github.com/adaricorp/wan-prober/blob/main/sample-configs/wan-prober.yml)
 is provided to show the format.
 
+A target can be an `http://` or `https://` URL, a hostname or an IP address. An IPv6 address needs brackets, as in `http://[2001:db8::1]`.
+
 ## Running
 
 To run wan-prober with a configuration file at `/etc/wan-prober.yml` that has an HTTP API server

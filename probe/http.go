@@ -9,6 +9,7 @@ import (
 	"math/rand/v2"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strings"
 	"sync"
@@ -39,8 +40,10 @@ func ProbeHTTP(
 		return fmt.Errorf("could not parse target URL: %w", err)
 	}
 
-	if targetURL.Hostname()[len(targetURL.Hostname())-1] != '.' {
-		// Make hostname fully qualified to prevent lookups with search domain
+	_, addrErr := netip.ParseAddr(targetURL.Hostname())
+	if addrErr != nil && !strings.HasSuffix(targetURL.Hostname(), ".") {
+		// Make hostname fully qualified to prevent lookups with search domain,
+		// an IP address is not a hostname and is used as it is
 		if targetURL.Port() != "" {
 			targetURL.Host = targetURL.Hostname() + ".:" + targetURL.Port()
 		} else {
