@@ -361,8 +361,12 @@ func probeInterface(
 								"target",
 								target.Host,
 							)
-						} else if errors.Is(err, syscall.ENETDOWN) || errors.Is(err, syscall.ENETUNREACH) {
-							// Kernel tells us network is not usable
+						} else if errors.Is(err, syscall.ENETDOWN) || errors.Is(err, syscall.ENETUNREACH) ||
+							(iface.Family != "" &&
+								(errors.Is(err, syscall.EHOSTUNREACH) || errors.Is(err, syscall.EACCES))) {
+							// Kernel tells us network is not usable, or with an
+							// address family that target can't be reached or is
+							// prohibited, usually as a router answered so
 
 							timeouts += 1
 

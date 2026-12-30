@@ -19,6 +19,8 @@ A target can be an `http://` or `https://` URL, a hostname or an IP address. An 
 An interface is checked with IPv4 or IPv6, whichever connects first. To check only one address family, set `family`
 to `ipv4` or `ipv6`. An interface can be listed twice, once for each address family. This needs version 0.0.3 or later:
 an older version ignores `family`, and doesn't start if an interface is listed twice.
+With `family` set, a target also counts as unreachable if connecting to it fails with `no route to host` or `permission denied`,
+for example because a router answers that the host is unreachable or that access is prohibited.
 
 Probes are bound to the interface but not to a source address. The kernel picks the address, for IPv6 also one of
 another interface, so a routing rule which only matches a source address may not be enough. Use a rule which matches
