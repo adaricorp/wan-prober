@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"net/netip"
 	"time"
+
+	"github.com/adaricorp/wan-prober/probe"
 )
 
 type Config struct {
@@ -21,8 +23,15 @@ type ProbeConfiguration struct {
 }
 
 type Interface struct {
-	Name        string `yaml:"name"`
-	Description string `yaml:"description"`
+	Name        string       `yaml:"name"`
+	Description string       `yaml:"description"`
+	Family      probe.Family `yaml:"family"`
+}
+
+// An interface can only be defined twice if one is for IPv4 and one is for IPv6
+func (i Interface) duplicates(other Interface) bool {
+	return i.Name == other.Name &&
+		(i.Family == other.Family || i.Family == "" || other.Family == "")
 }
 
 type Target struct {
@@ -47,9 +56,15 @@ func (a *AddrPort) UnmarshalYAML(unmarshal func(interface{}) error) error {
 	return nil
 }
 
+type InterfaceStatusKey struct {
+	Name   string
+	Family probe.Family
+}
+
 type InterfaceStatus struct {
-	Name    string
-	Healthy bool
+	InterfaceStatusKey
+	Healthy   bool
+	NoAddress bool
 }
 
 type InterfaceStatusResponse struct {
@@ -57,4 +72,8 @@ type InterfaceStatusResponse struct {
 	Healthy    bool   `json:"healthy,"`
 	LastProbe  int64  `json:"last_probe,"`
 	LastChange int64  `json:"last_change,"`
+
+	// Only for an interface which has an address family configured
+	Family    probe.Family `json:"family,omitempty"`
+	NoAddress bool         `json:"no_address,omitempty"`
 }

@@ -166,9 +166,9 @@ func main() {
 		}
 	}
 
-	ifaces := []string{}
+	ifaces := []Interface{}
 	for _, iface := range config.Interfaces {
-		if slices.Contains(ifaces, iface.Name) {
+		if slices.ContainsFunc(ifaces, iface.duplicates) {
 			slog.Error(
 				"Interface is defined more than once",
 				"config_file",
@@ -178,7 +178,7 @@ func main() {
 			)
 			os.Exit(1)
 		}
-		ifaces = append(ifaces, iface.Name)
+		ifaces = append(ifaces, iface)
 	}
 
 	http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
@@ -217,29 +217,33 @@ func main() {
 	for status := range channel {
 		now := time.Now().Unix()
 
-		lastStatus, exists := interfaceStatusMap.Load(status.Name)
+		lastStatus, exists := interfaceStatusMap.Load(status.InterfaceStatusKey)
 		if !exists {
 			interfaceStatusMap.Store(
-				status.Name,
+				status.InterfaceStatusKey,
 				InterfaceStatusResponse{
 					Name:       status.Name,
 					Healthy:    status.Healthy,
 					LastProbe:  now,
 					LastChange: now,
+					Family:     status.Family,
+					NoAddress:  status.NoAddress,
 				},
 			)
 		} else {
 			switch v := lastStatus.(type) {
 			case InterfaceStatusResponse:
 				v.LastProbe = now
+				v.NoAddress = status.NoAddress
 
-				if v.Healthy != status.Healthy {
+				// Without an address to probe, health stays as it was
+				if !status.NoAddress && v.Healthy != status.Healthy {
 					v.Healthy = status.Healthy
 					v.LastChange = now
 				}
 
 				interfaceStatusMap.Store(
-					status.Name,
+					status.InterfaceStatusKey,
 					v,
 				)
 			}
@@ -253,6 +257,11 @@ func probeInterface(
 	config Config,
 	iface Interface,
 ) {
+	logger := logger
+	if iface.Family != "" {
+		logger = logger.With("family", iface.Family)
+	}
+
 	fallbackResolvers := []string{}
 	for _, fallbackResolver := range config.FallbackResolvers {
 		fallbackResolvers = append(fallbackResolvers, fallbackResolver.String())
@@ -260,6 +269,7 @@ func probeInterface(
 
 	probe_config := probe.Config{
 		BindInterface:     iface.Name,
+		Family:            iface.Family,
 		FallbackResolvers: fallbackResolvers,
 		Timeout:           config.ProbeConfiguration.Timeout,
 		HTTP: probe.HTTPProbe{
@@ -276,6 +286,7 @@ func probeInterface(
 
 		validTargets := len(config.Targets)
 		unreachableTargets := 0
+		noAddressTargets := 0
 
 		logger.Info(
 			"Checking interface health",
@@ -365,6 +376,25 @@ func probeInterface(
 								target.Host,
 								"error",
 								err.Error(),
+							)
+
+							break
+						} else if errors.Is(err, probe.ErrNoAddress) {
+							// Nothing to probe, which doesn't tell us
+							// anything about the network connection,
+							// also if the lookup failed at first
+
+							errs = attempts
+							noAddressTargets += 1
+
+							logger.Warn(
+								"Probe target has no address of the address family",
+								"interface",
+								iface.Name,
+								"description",
+								iface.Description,
+								"target",
+								target.Host,
 							)
 
 							break
@@ -504,7 +534,17 @@ func probeInterface(
 			}
 		}
 
-		if healthy {
+		noAddress := iface.Family != "" && noAddressTargets == len(config.Targets)
+
+		if noAddress {
+			logger.Warn(
+				"Interface health is unknown",
+				"interface",
+				iface.Name,
+				"description",
+				iface.Description,
+			)
+		} else if healthy {
 			logger.Info(
 				"Interface is healthy",
 				"interface",
@@ -523,8 +563,9 @@ func probeInterface(
 		}
 
 		channel <- InterfaceStatus{
-			Name:    iface.Name,
-			Healthy: healthy,
+			InterfaceStatusKey: InterfaceStatusKey{iface.Name, iface.Family},
+			Healthy:            healthy,
+			NoAddress:          noAddress,
 		}
 
 		jitter := time.Duration(rand.IntN(5000)) * time.Millisecond

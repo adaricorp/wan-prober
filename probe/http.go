@@ -22,6 +22,43 @@ var (
 	userAgent = fmt.Sprintf("Adari WAN prober/%s", version.Version)
 )
 
+type dnsCacheKey struct {
+	target string
+	family Family
+}
+
+// Look up the addresses of a host which are of the address family
+func lookupHost(
+	ctx context.Context,
+	resolver *net.Resolver,
+	host string,
+	family Family,
+) ([]net.IPAddr, error) {
+	if family == "" {
+		return resolver.LookupIPAddr(ctx, host)
+	}
+
+	// Only ask for addresses of the address family, when asking for both
+	// we wouldn't be told if one of the two lookups fails
+	ips, err := resolver.LookupIP(ctx, family.network("ip"), host)
+	if err != nil {
+		var dnsError *net.DNSError
+		var addrError *net.AddrError
+		if (errors.As(err, &dnsError) && dnsError.IsNotFound) || errors.As(err, &addrError) {
+			// We get the same error if host doesn't exist and
+			// if it only has addresses of the other address family
+			return nil, ErrNoAddress
+		}
+		return nil, err
+	}
+
+	addrs := []net.IPAddr{}
+	for _, ip := range ips {
+		addrs = append(addrs, net.IPAddr{IP: ip})
+	}
+	return addrs, nil
+}
+
 func ProbeHTTP(
 	ctx context.Context,
 	target string,
@@ -100,7 +137,12 @@ func ProbeHTTP(
 
 	workingHostResolver := false
 
-	addrs, err := hostResolver.LookupIPAddr(timeout, targetURL.Hostname())
+	cacheKey := dnsCacheKey{target, config.Family}
+
+	addrs, err := lookupHost(timeout, hostResolver, targetURL.Hostname(), config.Family)
+	if errors.Is(err, ErrNoAddress) {
+		return err
+	}
 	if err != nil {
 		var dnsError *net.DNSError
 		if errors.As(err, &dnsError) && !dnsError.IsTimeout && dnsError.IsNotFound {
@@ -120,7 +162,7 @@ func ProbeHTTP(
 		servFails := 0
 		fallbackSuccess := false
 		for _, i := range rand.Perm(len(config.FallbackResolvers)) {
-			cache, exists := dnsCache.Load(target)
+			cache, exists := dnsCache.Load(cacheKey)
 			if exists {
 				logger.Info(
 					"Cache hit for target in internal DNS cache",
@@ -154,7 +196,10 @@ func ProbeHTTP(
 			timeout, cancel := context.WithTimeout(ctx, config.Timeout)
 			defer cancel()
 
-			addrs, err = fallbackResolver.LookupIPAddr(timeout, targetURL.Hostname())
+			addrs, err = lookupHost(timeout, fallbackResolver, targetURL.Hostname(), config.Family)
+			if errors.Is(err, ErrNoAddress) {
+				return err
+			}
 			if err != nil {
 				var dnsError *net.DNSError
 				if errors.As(err, &dnsError) && !dnsError.IsTimeout {
@@ -212,7 +257,7 @@ func ProbeHTTP(
 		return errors.New("No addresses found for hostname")
 	}
 
-	dnsCache.Store(target, addrs)
+	dnsCache.Store(cacheKey, addrs)
 
 	httpDialer := net.Dialer{
 		Timeout:   config.Timeout,
@@ -226,16 +271,17 @@ func ProbeHTTP(
 		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
 			if !workingHostResolver {
 				// When host resolver isn't working, we enter a degraded mode
-				// where we dial a random IPv4 address from our internal DNS cache
-				// or from fallback DNS resolver
+				// where we dial a random IPv4 address (IPv6 if that is the
+				// address family) from our internal DNS cache or from
+				// fallback DNS resolver
 				_, port, err := net.SplitHostPort(addr)
 				if err != nil {
 					logger.Error("Failed to split address", "addr", addr)
 				} else {
-					// Find a random ipv4 address from address list and use it
+					// Find a random address from address list and use it
 					for _, i := range rand.Perm(len(addrs)) {
 						ip := addrs[i].IP
-						if ip.To4() != nil {
+						if (ip.To4() == nil) == (config.Family == FamilyIPv6) {
 							addr = net.JoinHostPort(ip.String(), port)
 							logger.Info(
 								"Overriding IP address for probe",
@@ -252,7 +298,7 @@ func ProbeHTTP(
 				}
 			}
 
-			return httpDialer.DialContext(ctx, network, addr)
+			return httpDialer.DialContext(ctx, config.Family.network(network), addr)
 		},
 	}
 

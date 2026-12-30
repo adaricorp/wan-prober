@@ -11,6 +11,7 @@ type ProbeFn func(ctx context.Context, target string, config Config, dnsCache *s
 
 var (
 	ErrProbeTimeout = errors.New("timeout waiting for probe target to respond")
+	ErrNoAddress    = errors.New("probe target has no address of the address family")
 
 	ErrDNSNXDomain             = errors.New("DNS resolver responded with NXDOMAIN")
 	ErrDNSFallbackServFail     = errors.New("fallback DNS resolver responded with SERVFAIL")
