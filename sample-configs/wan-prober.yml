@@ -8,6 +8,12 @@ interfaces:
   - name: eno1
   - name: eno2
     description: "Backup WAN"
+  - name: eno3
+    description: "WAN with IPv4 and IPv6"
+    family: ipv4
+  - name: eno3
+    description: "WAN with IPv4 and IPv6"
+    family: ipv6
 
 targets:
   - host: https://www.example.org
